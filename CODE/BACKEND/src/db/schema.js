@@ -473,6 +473,7 @@ const payouts = pgTable('payout', {
 }, (table) => ({
     tournamentIdIdx: index('payout_tournamentId_idx').on(table.tournamentId),
     userIdIdx: index('payout_userId_idx').on(table.userId),
+    uniquePayout: uniqueIndex('payout_tournament_user_pos_unique').on(table.tournamentId, table.userId, table.position),
 }));
 
 // ─── Check-ins table (player attendance before bracket lock) ──────────────────
@@ -598,6 +599,31 @@ const matchMvps = pgTable('match_mvp', {
     tournamentIdIdx: index('match_mvp_tournamentId_idx').on(table.tournamentId),
 }));
 
+// Outbox Events table for reliable Kafka message publishing
+const outboxEvents = pgTable('outbox_events', {
+    id: varchar('id', { length: 191 }).primaryKey().$defaultFn(() => crypto.randomUUID()),
+    topic: varchar('topic', { length: 191 }).notNull(),
+    payload: json('payload').notNull(),
+    status: varchar('status', { length: 20 }).notNull().default('PENDING'), // PENDING, SENT, FAILED
+    retryCount: integer('retry_count').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: timestamp('createdAt').notNull().defaultNow(),
+    processedAt: timestamp('processedAt'),
+}, (table) => ({
+    statusIdx: index('outbox_status_idx').on(table.status),
+    createdAtIdx: index('outbox_createdAt_idx').on(table.createdAt),
+}));
+
+// Processed Events table for Kafka consumer idempotency tracking
+const processedEvents = pgTable('processed_events', {
+    id: varchar('id', { length: 191 }).primaryKey().$defaultFn(() => crypto.randomUUID()),
+    eventId: varchar('event_id', { length: 191 }).notNull(),
+    consumerGroup: varchar('consumer_group', { length: 100 }).notNull(),
+    processedAt: timestamp('processed_at').notNull().defaultNow(),
+}, (table) => ({
+    eventConsumerUnique: uniqueIndex('processed_event_consumer_unique').on(table.eventId, table.consumerGroup),
+}));
+
 module.exports = {
     authProviderEnum,
     hostStatusEnum,
@@ -637,4 +663,7 @@ module.exports = {
     // Team MMR + MVP
     teamMmrRatings,
     matchMvps,
+    outboxEvents,
+    processedEvents,
 };
+

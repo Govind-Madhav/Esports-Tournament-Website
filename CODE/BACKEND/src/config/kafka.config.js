@@ -44,13 +44,37 @@ const getProducer = async () => {
 };
 
 /**
- * Publish a message to a Kafka topic.
- * Silently no-ops if Kafka is disabled.
+ * Publish a message to a Kafka topic using the Outbox Pattern.
+ * Saves failed/offline events to outbox_events DB table for retry reliability.
  * @param {string} topic
  * @param {object} payload - Will be JSON-serialized as the message value
  */
+const crypto = require('crypto');
+
 const publishEvent = async (topic, payload) => {
-    if (!kafkaEnabled) return;
+    const { db } = require('../db');
+    const { outboxEvents } = require('../db/schema');
+
+    // Ensure payload object has a stable eventId
+    if (payload && typeof payload === 'object') {
+        payload.eventId = payload.eventId || payload.id || crypto.randomUUID();
+    }
+
+    if (!kafkaEnabled) {
+        try {
+            await db.insert(outboxEvents).values({
+                topic,
+                payload,
+                status: 'PENDING',
+                lastError: 'Kafka disabled/offline'
+            });
+            console.log(`📦 Outbox: Event queued for topic [${topic}] (Kafka offline)`);
+        } catch (dbErr) {
+            console.error(`❌ Outbox DB store error [${topic}]:`, dbErr.message);
+        }
+        return;
+    }
+
     try {
         const prod = await getProducer();
         await prod.send({
@@ -59,8 +83,18 @@ const publishEvent = async (topic, payload) => {
         });
         console.log(`📤 Kafka: Published to [${topic}]`, payload);
     } catch (err) {
-        // Non-fatal: log but don't crash the main request
         console.error(`❌ Kafka publish error [${topic}]:`, err.message);
+        try {
+            await db.insert(outboxEvents).values({
+                topic,
+                payload,
+                status: 'PENDING',
+                lastError: err.message
+            });
+            console.log(`📦 Outbox: Event queued for retry [${topic}]`);
+        } catch (dbErr) {
+            console.error(`❌ Outbox DB store error [${topic}]:`, dbErr.message);
+        }
     }
 };
 
@@ -86,6 +120,7 @@ const disconnectProducer = async () => {
 
 module.exports = {
     kafkaEnabled,
+    getProducer,
     publishEvent,
     createConsumer,
     disconnectProducer

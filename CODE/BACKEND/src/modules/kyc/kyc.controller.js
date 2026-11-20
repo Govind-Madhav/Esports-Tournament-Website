@@ -728,9 +728,9 @@ exports.handleStripeWebhook = async (req, res) => {
     let event;
 
     const webhookSecret = process.env.STRIPE_IDENTITY_WEBHOOK_SECRET || process.env.STRIPE_WEBHOOK_SECRET;
-    if (process.env.NODE_ENV === 'production' && !webhookSecret) {
-        console.error('❌ Production error: Stripe Identity Webhook Secret is missing.');
-        return res.status(500).json({ success: false, message: 'Webhook configuration error' });
+    if (!webhookSecret) {
+        console.error('❌ Error: Stripe Identity Webhook Secret is missing.');
+        return res.status(500).json({ success: false, message: 'Webhook secret configuration error' });
     }
 
     try {
@@ -741,7 +741,7 @@ exports.handleStripeWebhook = async (req, res) => {
         event = stripe.webhooks.constructEvent(
             rawBody,
             signature,
-            webhookSecret || 'whsec_mock_secret_if_missing'
+            webhookSecret
         );
     } catch (err) {
         console.error('Stripe webhook signature verification failed:', err.message);

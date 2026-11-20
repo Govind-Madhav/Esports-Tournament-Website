@@ -9,17 +9,26 @@ const { createConsumer } = require('../../config/kafka.config');
 const { db } = require('../../db');
 const { mmrRatings } = require('../../db/schema');
 const { sql, eq } = require('drizzle-orm');
+const { claimEventProcessing } = require('../../utils/idempotency.util');
 
 const TOPICS = ['match.completed', 'tournament.ended'];
 const GROUP_ID = 'stats-service';
 
 const handleMatchCompleted = async (payload) => {
-    const { matchId, tournamentId, winnerId, loserId, scoreA, scoreB } = payload;
+    const { eventId, matchId, tournamentId, winnerId, loserId, scoreA, scoreB } = payload;
 
     console.log(`📊 Stats Consumer: Match ${matchId} completed — Winner: ${winnerId}, Loser: ${loserId}`);
 
     try {
+        let processed = false;
         await db.transaction(async (tx) => {
+            const isFirstDelivery = await claimEventProcessing(eventId || `match-completed-${matchId}`, GROUP_ID, tx);
+            if (!isFirstDelivery) {
+                console.log(`ℹ️ Stats Consumer: Duplicate event [${eventId || matchId}] ignored.`);
+                return;
+            }
+            processed = true;
+
             // Update Winner Stats (+15 MMR)
             if (winnerId) {
                 await tx.insert(mmrRatings)
@@ -50,27 +59,41 @@ const handleMatchCompleted = async (payload) => {
                     });
             }
         });
-        console.log(`✅ Stats Consumer: MMR updated for Match ${matchId}`);
+        if (processed) {
+            console.log(`✅ Stats Consumer: MMR updated for Match ${matchId}`);
+        }
     } catch (error) {
         console.error(`❌ Stats Consumer: Failed to update MMR for Match ${matchId}`, error);
     }
 };
 
 const handleTournamentEnded = async (payload) => {
-    const { tournamentId, winnerId, prizePool } = payload;
+    const { eventId, tournamentId, winnerId, prizePool } = payload;
 
     console.log(`📊 Stats Consumer: Tournament ${tournamentId} ended — Winner: ${winnerId}`);
 
     if (winnerId) {
         try {
-            // Bonus 50 MMR for winning a tournament
-            await db.insert(mmrRatings)
-                .values({ userId: winnerId, rating: 1050 })
-                .onConflictDoUpdate({
-                    target: mmrRatings.userId,
-                    set: { rating: sql`${mmrRatings.rating} + 50` }
-                });
-            console.log(`✅ Stats Consumer: Tournament Bonus MMR applied for ${winnerId}`);
+            let processed = false;
+            await db.transaction(async (tx) => {
+                const isFirstDelivery = await claimEventProcessing(eventId || `tournament-ended-${tournamentId}`, GROUP_ID, tx);
+                if (!isFirstDelivery) {
+                    console.log(`ℹ️ Stats Consumer: Duplicate event [${eventId || tournamentId}] ignored.`);
+                    return;
+                }
+                processed = true;
+
+                // Bonus 50 MMR for winning a tournament
+                await tx.insert(mmrRatings)
+                    .values({ userId: winnerId, rating: 1050 })
+                    .onConflictDoUpdate({
+                        target: mmrRatings.userId,
+                        set: { rating: sql`${mmrRatings.rating} + 50` }
+                    });
+            });
+            if (processed) {
+                console.log(`✅ Stats Consumer: Tournament Bonus MMR applied for ${winnerId}`);
+            }
         } catch (error) {
             console.error(`❌ Stats Consumer: Failed to apply Tournament Bonus`, error);
         }
@@ -121,4 +144,8 @@ const startStatsConsumer = async () => {
     }
 };
 
-module.exports = { startStatsConsumer };
+module.exports = {
+    startStatsConsumer,
+    handleMatchCompleted,
+    handleTournamentEnded
+};

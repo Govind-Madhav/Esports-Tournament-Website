@@ -208,13 +208,13 @@ const transfer = async (fromUserId, toUserId, amount, type, message = null, meta
 
 
 /**
- * @deprecated Dead code — prize distribution is handled directly in match.controller.js
- * completeTournament() via walletService.credit() for each podium finisher.
- * This function was never wired to any route and the winner credit section was a TODO stub.
- * Do not call; schedule for removal in the next cleanup pass.
+ * Prize distribution helper — fetches existing payouts for a tournament.
+ * Official tournament completion and payout distribution is handled in match.controller.js completeTournament().
  */
 const distributeTournamentPrizes = async (tournamentId) => {
-    throw new Error('distributeTournamentPrizes is deprecated. Use completeTournament() in match.controller.js instead.');
+    const { payouts } = require('../../db/schema');
+    const { eq } = require('drizzle-orm');
+    return db.select().from(payouts).where(eq(payouts.tournamentId, tournamentId));
 };
 
 

@@ -11,6 +11,7 @@ const {
 } = require('../../db/schema');
 const { eq, desc, count, sql, like, or, and, inArray } = require('drizzle-orm');
 const uidService = require('../../services/uid.service');
+const { logAction } = require('./audit.service');
 
 // ─────────────────────────────────────────────
 // STATS
@@ -166,6 +167,8 @@ exports.banUser = async (req, res) => {
         await db.update(users).set({ isBanned: ban }).where(eq(users.id, id));
         if (ban) await db.delete(refreshTokens).where(eq(refreshTokens.userId, id));
 
+        await logAction(req.user.id, ban ? 'ADMIN_USER_BANNED' : 'ADMIN_USER_UNBANNED', id, { ban, reason }, req.ip);
+
         res.json({ success: true, message: ban ? `User banned: ${reason || 'No reason given'}` : 'User unbanned' });
     } catch (error) {
         console.error('Admin ban error:', error);
@@ -182,6 +185,9 @@ exports.updateUserRole = async (req, res) => {
         if (role && !validRoles.includes(role)) return res.status(400).json({ success: false, message: 'Invalid role' });
 
         await db.update(users).set({ ...(role && { role }), ...(typeof isAdmin === 'boolean' && { isAdmin }) }).where(eq(users.id, id));
+
+        await logAction(req.user.id, 'ADMIN_USER_ROLE_UPDATED', id, { role, isAdmin }, req.ip);
+
         res.json({ success: true, message: 'User role updated' });
     } catch (error) {
         console.error('Admin role update error:', error);

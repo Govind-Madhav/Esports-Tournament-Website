@@ -514,6 +514,9 @@ module.exports = {
                 ? await walletService.credit(req.user.id, normalizedAmount, 'CREDIT', source, message || 'Manual credit', metadata || {})
                 : await walletService.debit(req.user.id, normalizedAmount, 'DEBIT', source, message || 'Manual debit', metadata || {});
 
+            const { logAction } = require('../admin/audit.service');
+            await logAction(req.user.id, 'MANUAL_WALLET_TRANSACTION', req.user.id, { direction, amount: normalizedAmount, source, message }, req.ip);
+
             return res.status(201).json({
                 success: true,
                 message: `${direction} transaction created`,
@@ -574,13 +577,18 @@ module.exports = {
     handleStripeDepositWebhook: async (req, res) => {
         const { getStripeInstance } = require('../../config/stripe.config');
         const stripe = getStripeInstance();
+        if (!stripe) {
+            console.error('❌ Stripe is unconfigured or disabled.');
+            return res.status(500).json({ success: false, message: 'Stripe gateway unconfigured' });
+        }
+
         const signature = req.headers['stripe-signature'];
         let event;
 
         const webhookSecret = process.env.STRIPE_DEPOSIT_WEBHOOK_SECRET || process.env.STRIPE_WEBHOOK_SECRET;
-        if (process.env.NODE_ENV === 'production' && !webhookSecret) {
-            console.error('❌ Production error: Stripe Deposit Webhook Secret is missing.');
-            return res.status(500).json({ success: false, message: 'Webhook configuration error' });
+        if (!webhookSecret) {
+            console.error('❌ Error: Stripe Deposit Webhook Secret is missing.');
+            return res.status(500).json({ success: false, message: 'Webhook secret configuration error' });
         }
 
         try {
@@ -591,7 +599,7 @@ module.exports = {
             event = stripe.webhooks.constructEvent(
                 rawBody,
                 signature,
-                webhookSecret || 'whsec_mock_secret_if_missing'
+                webhookSecret
             );
         } catch (err) {
             console.error('Stripe deposit webhook signature verification failed:', err.message);
@@ -613,13 +621,13 @@ module.exports = {
                     .where(and(
                         eq(transactions.userId, userId),
                         eq(transactions.source, 'STRIPE_DEPOSIT'),
-                        eq(transactions.metadata, JSON.stringify({ stripeSessionId: session.id }))
+                        like(transactions.metadata, `%${session.id}%`)
                     ))
                     .limit(1);
 
                 if (existingTx) {
                     console.log(`Stripe deposit checkout session ${session.id} already processed`);
-                    return res.status(409).json({ success: false, message: 'Payment already credited' });
+                    return res.status(200).json({ received: true, message: 'Payment already credited' });
                 }
 
                 const result = await walletService.credit(

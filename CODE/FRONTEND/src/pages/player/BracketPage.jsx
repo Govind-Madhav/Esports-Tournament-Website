@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import api from '../../lib/api'
 import { GradientText } from '../../Components/effects/ReactBits'
+import { useTournamentSocket } from '../../hooks/useSocket'
 
 // ─── Match Status Badge ────────────────────────────────────────────────────────
 function StatusBadge({ status }) {
@@ -194,11 +195,19 @@ export default function BracketPage() {
     // Initial load
     useEffect(() => { fetchBracket() }, [fetchBracket])
 
-    // Live polling every 15s when tournament is ONGOING
+    // Real-time WebSocket subscriptions for live match and bracket updates
+    useTournamentSocket(id, {
+        onScoreUpdate: () => fetchBracket(true),
+        onMatchCompleted: () => fetchBracket(true),
+        onBracketUpdate: () => fetchBracket(true),
+        onTournamentCompleted: () => fetchBracket(true)
+    })
+
+    // Fallback polling every 30s when tournament is ONGOING
     useEffect(() => {
         if (!tournament) return
         if (tournament.status !== 'ONGOING' && tournament.status !== 'ACTIVE') return
-        const interval = setInterval(() => fetchBracket(true), 15000)
+        const interval = setInterval(() => fetchBracket(true), 30000)
         return () => clearInterval(interval)
     }, [tournament, fetchBracket])
 

@@ -432,6 +432,30 @@ Recommended next deliverables in order:
 4. Deployment guide for local, staging, and production variants
 5. Incident runbook with severity matrix and response SOPs
 
-## 17. Change Log
+## 17. Graphify Structural Analysis & Codebase Topology
 
-- 1.0: Baseline cross-service technical documentation created from active architecture and runtime behavior.
+Graphify automated static analysis (`graphify-out/`) maps the component relationships, AST dependencies, and call trees across all service layers in Titan Arena:
+
+### 17.1 Analysis Overview & Graph Statistics
+- **Graph Data (`graph.json`)**: Contains 150,000+ lines of structural graph nodes, AST definitions, callables, and import dependency links across Node.js backend, React frontend, and Spring Boot Java engine.
+- **Visual Graphs (`graph.html`, `GRAPH_TREE.html`)**: Interactive tree structures and visual graph representations for exploring module coupling.
+- **Callflow Traces (`Esports-Tournament-Website-callflow.html`)**: End-to-end trace view from frontend UI component triggers down to microservice API endpoints and database operations.
+
+### 17.2 Core Module Clusters Identified by Graphify
+1. **Frontend UI & State Management Cluster (`CODE/FRONTEND`)**:
+   - `src/pages`: AuthPage, LeaderboardPage, FeedPage, ProfilePage, TeamsPage, TournamentDetailsPage.
+   - `src/store`: AuthStore, TournamentStore, NotificationStore.
+   - UI dependency stack: Framer Motion animation engine, Lucide icons, React Router DOM navigation.
+2. **Backend Domain & ORM Service Cluster (`CODE/BACKEND`)**:
+   - Modules: Auth controller & middleware, User module, Tournament service, Wallet transactional handler, Stats aggregator, Community feed dispatcher.
+   - Persistence layer: Drizzle ORM schemas, migration snapshots (`0000`-`0002`), MySQL/PostgreSQL connectivity drivers.
+3. **Tournament Engine Core Cluster (`CODE/JAVA-TOURNAMENT-ENGINE`)**:
+   - Bracket strategies: `SingleEliminationStrategy`, `DoubleEliminationStrategy`, `RoundRobinStrategy`.
+   - Domain repositories: `TournamentRepository`, `MatchRepository`.
+   - Spring Boot framework bootstrapping & Kafka topic event listeners.
+
+## 18. Change Log
+
+- **1.0** (2026-03-23): Baseline cross-service technical documentation created from active architecture and runtime behavior.
+- **1.1** (2026-10-01): Updated documentation to integrate Graphify AST graph topology analysis, component clusters, and callflow trace mappings.
+

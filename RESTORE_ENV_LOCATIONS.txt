@@ -1,0 +1,12 @@
+﻿Repository: Esports-Tournament-Website
+Source folder: E:\My projects\Esports Tournament Website
+Date: 2026-11-20 21:38:00
+
+Environment and credential files (restore to this exact repository-relative path):
+
+- .env
+- CODE/BACKEND/.env
+- CODE/BACKEND/.env.example
+- CODE/FRONTEND/.env
+
+Each path is relative to this repository root.

@@ -11,6 +11,8 @@ const { matches, registrations, teamMembers, users, tournaments } = require('../
 const { eq, or } = require('drizzle-orm');
 const emailService = require('../../services/email.service');
 
+const { claimEventProcessing } = require('../../utils/idempotency.util');
+
 const TOPICS = ['match.completed', 'tournament.created', 'tournament.started', 'tournament.ended', 'tournament.live'];
 const GROUP_ID = 'notification-service';
 
@@ -45,8 +47,14 @@ const resolveMatchParticipantUserIds = async (matchData) => {
  * Handle a match.completed event.
  */
 const handleMatchCompleted = async (payload) => {
-    const { matchId, tournamentId, winnerId, loserId, tournamentType, tournamentName } = payload;
+    const { eventId, matchId, tournamentId, winnerId, loserId, tournamentType, tournamentName } = payload;
     const isTeam = (tournamentType || 'SOLO') === 'TEAM';
+
+    const isFirstDelivery = await claimEventProcessing(eventId || `match-completed-${matchId}`, GROUP_ID);
+    if (!isFirstDelivery) {
+        console.log(`ℹ️ Notification: Duplicate event [${eventId || matchId}] ignored.`);
+        return;
+    }
 
     // Resolve all notifiable userIds
     const allUserIds = await resolveMatchParticipantUserIds({
@@ -86,7 +94,13 @@ const handleMatchCompleted = async (payload) => {
  * Handle a tournament.started event — notify all registered participants.
  */
 const handleTournamentStarted = async (payload) => {
-    const { tournamentId } = payload;
+    const { eventId, tournamentId } = payload;
+
+    const isFirstDelivery = await claimEventProcessing(eventId || `tournament-started-${tournamentId}`, GROUP_ID);
+    if (!isFirstDelivery) {
+        console.log(`ℹ️ Notification: Duplicate event [${eventId || tournamentId}] ignored.`);
+        return;
+    }
 
     const regs = await db
         .select({
@@ -123,7 +137,13 @@ const handleTournamentStarted = async (payload) => {
 };
 
 const handleTournamentLive = async (payload) => {
-    const { tournamentId } = payload;
+    const { eventId, tournamentId } = payload;
+
+    const isFirstDelivery = await claimEventProcessing(eventId || `tournament-live-${tournamentId}`, GROUP_ID);
+    if (!isFirstDelivery) {
+        console.log(`ℹ️ Notification: Duplicate event [${eventId || tournamentId}] ignored.`);
+        return;
+    }
 
     const regs = await db
         .select({
@@ -162,7 +182,13 @@ const handleTournamentLive = async (payload) => {
  * Handle a tournament.ended event — notify the winner.
  */
 const handleTournamentEnded = async (payload) => {
-    const { tournamentId, winnerId, prizePool } = payload;
+    const { eventId, tournamentId, winnerId, prizePool } = payload;
+
+    const isFirstDelivery = await claimEventProcessing(eventId || `tournament-ended-${tournamentId}`, GROUP_ID);
+    if (!isFirstDelivery) {
+        console.log(`ℹ️ Notification: Duplicate event [${eventId || tournamentId}] ignored.`);
+        return;
+    }
 
     if (winnerId) {
         await notificationController.send(
@@ -230,4 +256,10 @@ const startNotificationConsumer = async () => {
     }
 };
 
-module.exports = { startNotificationConsumer };
+module.exports = {
+    startNotificationConsumer,
+    handleMatchCompleted,
+    handleTournamentStarted,
+    handleTournamentLive,
+    handleTournamentEnded
+};

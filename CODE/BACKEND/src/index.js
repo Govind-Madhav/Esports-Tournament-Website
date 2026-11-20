@@ -15,6 +15,7 @@ const { startStatsConsumer } = require('./modules/stats/stats.consumer');
 const { startLeaderboardConsumer } = require('./modules/stats/leaderboard.consumer');
 const { initSocket } = require('./config/socket.config');
 const { seedAchievements } = require('./services/achievement.service');
+const { startOutboxWorker, stopOutboxWorker } = require('./services/outbox.service');
 
 
 // Import routes
@@ -163,6 +164,11 @@ const initializeServices = async () => {
       await seedAchievements();
     } catch (e) { console.warn('⚠️  Achievement seed warning:', e.message); }
 
+    // Start Outbox Worker to process PENDING/FAILED events
+    try {
+      startOutboxWorker(10000);
+    } catch (e) { console.warn('⚠️  Outbox Worker Init Warning:', e.message); }
+
     servicesInitialized = true;
     console.log('✅ Services initialized');
   } catch (error) {
@@ -250,6 +256,7 @@ if (require.main === module) {
         console.log(`\n${signal} received. Starting graceful shutdown...`);
         server.close(async () => {
           console.log('🔒 HTTP server closed');
+          stopOutboxWorker();
           await closeFirebase();
           await closeRedis();
           await disconnectProducer();

@@ -43,7 +43,8 @@ const hydrateUserById = async (userId) => {
         registrationCompleted: users.registrationCompleted,
         legalName: users.legalName,
         phone: users.phone,
-        billingAddress: users.billingAddress
+        billingAddress: users.billingAddress,
+        passwordUpdatedAt: users.passwordUpdatedAt
     })
         .from(users)
         .where(eq(users.id, userId))
@@ -144,6 +145,15 @@ const authRequired = async (req, res, next) => {
 
         if (user.isBanned) {
             return res.status(403).json({ success: false, message: 'Access denied: Account suspended' });
+        }
+
+        // Session Revocation Check (password change or explicit logout)
+        const rawDecoded = jwt.decode(token);
+        if (rawDecoded && rawDecoded.iat && user.passwordUpdatedAt) {
+            const tokenIssuedAt = new Date(rawDecoded.iat * 1000);
+            if (tokenIssuedAt < new Date(user.passwordUpdatedAt)) {
+                return res.status(401).json({ success: false, message: 'Session revoked due to security change', code: 'SESSION_REVOKED' });
+            }
         }
 
         req.user = buildSessionUser(user);

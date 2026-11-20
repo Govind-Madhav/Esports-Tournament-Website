@@ -68,6 +68,8 @@ const incrementScore = async (redis, key, points, memberId) => {
 
 // ─── Event Handlers ───────────────────────────────────────────────────────────
 
+const { claimEventProcessing } = require('../../utils/idempotency.util');
+
 /**
  * match.completed → award WIN points to winner, LOSS points to loser.
  *
@@ -77,10 +79,16 @@ const incrementScore = async (redis, key, points, memberId) => {
  *   - leaderboard:tournament:{id}
  */
 const handleMatchCompleted = async (payload) => {
-    const { matchId, tournamentId, game, winnerId, loserId, tournamentType } = payload;
+    const { eventId, matchId, tournamentId, game, winnerId, loserId, tournamentType } = payload;
 
     if (!winnerId) {
         console.warn(`⚠️  Leaderboard: match.completed missing winnerId — matchId=${matchId}`);
+        return;
+    }
+
+    const isFirstDelivery = await claimEventProcessing(eventId || `match-completed-${matchId}`, GROUP_ID);
+    if (!isFirstDelivery) {
+        console.log(`ℹ️ Leaderboard: Duplicate event [${eventId || matchId}] ignored.`);
         return;
     }
 
@@ -124,8 +132,14 @@ const handleMatchCompleted = async (payload) => {
  * tournament.ended → award bonus points to tournament champion.
  */
 const handleTournamentEnded = async (payload) => {
-    const { tournamentId, winnerId, game } = payload;
+    const { eventId, tournamentId, winnerId, game } = payload;
     if (!winnerId) return;
+
+    const isFirstDelivery = await claimEventProcessing(eventId || `tournament-ended-${tournamentId}`, GROUP_ID);
+    if (!isFirstDelivery) {
+        console.log(`ℹ️ Leaderboard: Duplicate event [${eventId || tournamentId}] ignored.`);
+        return;
+    }
 
     const redis = getRedis();
     if (!redis) return;
@@ -183,4 +197,8 @@ const startLeaderboardConsumer = async () => {
     }
 };
 
-module.exports = { startLeaderboardConsumer };
+module.exports = {
+    startLeaderboardConsumer,
+    handleMatchCompleted,
+    handleTournamentEnded
+};

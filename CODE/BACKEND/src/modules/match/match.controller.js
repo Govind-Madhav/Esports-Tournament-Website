@@ -452,19 +452,42 @@ exports.completeTournament = async (req, res) => {
             ...thirdPlaceCandidates.map(id => ({ position: 3, participantId: id, share: 0.2 / Math.max(thirdPlaceCandidates.length, 1) })),
         ].filter(p => p.participantId);
 
-        const payoutRows = [];
         const creditResults = [];
 
-        for (const plan of podiumPlans) {
-            const totalForPosition = Math.floor(prizePool * plan.share);
-            if (totalForPosition <= 0) continue;
+        await db.transaction(async (tx) => {
+            // Re-verify tournament status inside transaction with lock check
+            const [currentTourn] = await tx.select().from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1);
+            if (!currentTourn || currentTourn.status === 'COMPLETED') {
+                throw new Error('TOURNAMENT_ALREADY_COMPLETED');
+            }
 
-            // Resolve to individual user IDs (TEAM → split equally among members)
-            const payeeIds = await resolvePayeeUserIds(plan.participantId);
-            const perPersonAmount = Math.floor(totalForPosition / Math.max(payeeIds.length, 1));
+            const payoutRows = [];
 
-            for (const userId of payeeIds) {
-                try {
+            for (const plan of podiumPlans) {
+                const totalForPosition = Math.floor(prizePool * plan.share);
+                if (totalForPosition <= 0) continue;
+
+                const payeeIds = await resolvePayeeUserIds(plan.participantId);
+                const perPersonAmount = Math.floor(totalForPosition / Math.max(payeeIds.length, 1));
+
+                for (const userId of payeeIds) {
+                    // Check if already paid inside transaction
+                    const [existingPayout] = await tx.select()
+                        .from(payouts)
+                        .where(and(
+                            eq(payouts.tournamentId, tournamentId),
+                            eq(payouts.userId, userId),
+                            eq(payouts.position, plan.position),
+                            eq(payouts.status, 'PAID')
+                        ))
+                        .limit(1);
+
+                    if (existingPayout) {
+                        console.log(`Prize already paid for user ${userId} in tournament ${tournamentId}`);
+                        creditResults.push({ position: plan.position, userId, amount: existingPayout.amount, status: 'PAID' });
+                        continue;
+                    }
+
                     await walletService.credit(
                         userId,
                         perPersonAmount,
@@ -472,32 +495,29 @@ exports.completeTournament = async (req, res) => {
                         'PRIZE',            // source
                         `${getOrdinal(plan.position)} place prize — ${tournament.name}`, // message
                         null,               // metadata
-                        tournamentId        // tournamentId
+                        tournamentId,       // tournamentId
+                        tx                  // atomic transaction client
                     );
                     payoutRows.push({ tournamentId, userId, position: plan.position, amount: perPersonAmount, status: 'PAID', paidAt: new Date() });
                     creditResults.push({ position: plan.position, userId, amount: perPersonAmount, status: 'PAID' });
-                } catch (err) {
-                    console.error(`Prize credit failed for ${userId}:`, err.message);
-                    payoutRows.push({ tournamentId, userId, position: plan.position, amount: perPersonAmount, status: 'FAILED' });
-                    creditResults.push({ position: plan.position, userId, amount: perPersonAmount, status: 'FAILED' });
+                }
+
+                // Achievement trigger — award CHAMPION/PODIUM/UNTOUCHABLE to each payee (non-blocking)
+                for (const userId of payeeIds) {
+                    achievementService.processTournamentResult(userId, tournamentId, plan.position)
+                        .catch(err => console.error(`Achievement trigger failed for ${userId}:`, err.message));
                 }
             }
 
-            // 🏅 Achievement trigger — award CHAMPION/PODIUM/UNTOUCHABLE to each payee (non-blocking)
-            for (const userId of payeeIds) {
-                achievementService.processTournamentResult(userId, tournamentId, plan.position)
-                    .catch(err => console.error(`Achievement trigger failed for ${userId}:`, err.message));
+            if (payoutRows.length) {
+                await tx.insert(payouts).values(payoutRows);
             }
-        }
 
-        if (payoutRows.length) {
-            await db.insert(payouts).values(payoutRows);
-        }
-
-        // Mark tournament as COMPLETED, set winner
-        await db.update(tournaments)
-            .set({ status: 'COMPLETED', winnerId: firstPlaceId, updatedAt: new Date() })
-            .where(eq(tournaments.id, tournamentId));
+            // Mark tournament as COMPLETED, set winner inside transaction
+            await tx.update(tournaments)
+                .set({ status: 'COMPLETED', winnerId: firstPlaceId, updatedAt: new Date() })
+                .where(eq(tournaments.id, tournamentId));
+        });
 
         // 🔔 KAFKA: notify consumers
         await publishTournamentEnded(tournamentId, firstPlaceId, tournament.prizePool);
