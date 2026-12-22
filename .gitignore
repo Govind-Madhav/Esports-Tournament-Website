@@ -54,3 +54,21 @@ CODE/BACKEND/Firebase/*.json
 
 *.pdf
 Titan arena/*.pdf
+# Local-only secrets and generated environments
+.env
+.env.*
+!.env.example
+credentials
+*.tfstate
+*.tfstate.*
+*.pem
+*.key
+*.p12
+*.pfx
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.db
+*.sqlite
+*.sqlite3
